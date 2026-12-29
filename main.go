@@ -1,0 +1,349 @@
+package main
+
+import (
+	"crypto/md5"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"github.com/AnimeKaizoku/cacher"
+	"github.com/avast/retry-go"
+	"github.com/cavaliergopher/grab/v3"
+	"github.com/creasty/defaults"
+	"github.com/d-tsuji/clipboard"
+	"github.com/gen2brain/beeep"
+	"github.com/getlantern/systray"
+	"github.com/getlantern/systray/example/icon"
+	"github.com/kbinani/screenshot"
+	"github.com/ncruces/zenity"
+	"github.com/tidwall/gjson"
+	"golang.design/x/hotkey"
+	"golang.org/x/sys/windows/registry"
+	"image/png"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var (
+	isAutoStart bool
+	WechatToken string
+
+	autoStartFlag   = "false"
+	registryKeyName = "ToolSystray"
+
+	cfg Env
+
+	translateK = hotkey.KeyT
+
+	translateKD = "84+2"
+
+	cache = cacher.NewCacher[string, string](nil)
+
+	hotkeys       = []hotkey.Key{translateK}
+	activeHotkeys = make(map[hotkey.Key]hotkeyListener)
+)
+
+type hotkeyListener struct {
+	hk   *hotkey.Hotkey
+	stop chan struct{}
+}
+
+type Env struct {
+	BeeepAppName string `default:"tool 工具"`
+	WechatToken  string `default:"XZ8855618276a1eedca1e96c8566243646"`
+}
+
+func main() {
+	_ = defaults.Set(&cfg)
+
+	cache.Set(WechatToken, cfg.WechatToken)
+
+	isAutoStart = autoStartFlag == "true"
+	if err := setAutoStart(); err != nil {
+		log.Println(err.Error())
+	}
+
+	systray.Run(onReady, func() {
+		unRegisterMultiHotkey()
+		systray.Quit()
+		os.Exit(0)
+	})
+}
+
+func registerMultiHotkey() {
+	for _, key := range hotkeys {
+		if _, exists := activeHotkeys[key]; exists {
+			continue
+		}
+
+		hk := hotkey.New([]hotkey.Modifier{hotkey.ModCtrl}, key)
+		if err := hk.Register(); err != nil {
+			log.Printf("register %v: %w\n", key, err)
+		}
+
+		listener := hotkeyListener{
+			hk:   hk,
+			stop: make(chan struct{}),
+		}
+		activeHotkeys[key] = listener
+
+		go func(key hotkey.Key, listener hotkeyListener) {
+			for {
+				select {
+				case <-listener.hk.Keydown():
+					switch hk.String() {
+					case translateKD:
+						if text, err := clipboard.Get(); err == nil {
+							if text == "" {
+								sendNotify("文本翻译", "翻译内容为空!")
+							} else {
+								if err, text = translate(text); err != nil {
+									text = "翻译失败：" + err.Error()
+								}
+
+								sendNotify("翻译结果", text)
+							}
+						}
+					}
+				case <-listener.stop:
+					return
+				}
+			}
+		}(key, listener)
+	}
+}
+
+func unRegisterMultiHotkey() {
+	for key, listener := range activeHotkeys {
+		close(listener.stop)
+		_ = listener.hk.Unregister()
+		delete(activeHotkeys, key)
+	}
+}
+
+func onReady() {
+	systray.SetIcon(icon.Data)
+	systray.SetTitle("Tool")
+	systray.SetTooltip("Tool 工具")
+
+	mScreenShot := systray.AddMenuItem("截屏桌面", "截屏桌面")
+	mDownloadUrl := systray.AddMenuItem("下载远程图片", "下载远程图片")
+	mSendWechat := systray.AddMenuItem("发送通知", "发送通知")
+
+	mHotKey := systray.AddMenuItem("快捷键", "快捷键")
+	mTranslate := mHotKey.AddSubMenuItemCheckbox("Ctrl+T 翻译剪切板内容", "Ctrl+T 翻译剪切板内容", true)
+
+	systray.AddSeparator()
+	mQuit := systray.AddMenuItem("退出", "退出应用")
+
+	enabled := true
+	toggle := func(isShow bool) {
+		enabled = !enabled
+		if enabled {
+			mTranslate.Uncheck()
+			unRegisterMultiHotkey()
+			sendNotify("快捷键", "已关闭！")
+		} else {
+			mTranslate.Check()
+			registerMultiHotkey()
+			if isShow {
+				sendNotify("快捷键", "已开启！")
+			}
+		}
+	}
+
+	toggle(false)
+
+	go func() {
+		for {
+			select {
+			case <-mScreenShot.ClickedCh:
+				msg := "保存成功！"
+				if err := captureRect(); err != nil {
+					msg = "保存失败！"
+				}
+
+				sendNotify("截图保存", msg)
+			case <-mDownloadUrl.ClickedCh:
+				if val := textInput("输入远程图片地址", zenity.Title("tool 远程图片下载")); val != "" {
+					msg := downloadImg(val)
+					sendNotify("下载远程图片", msg)
+				}
+			case <-mSendWechat.ClickedCh:
+				text := textInput("message", zenity.Title("Send Wechat"))
+				if text != "" {
+					msg := "推送成功"
+					token := checkWechatToken()
+					if err := sendWechat(text, token); err != nil {
+						msg = err.Error()
+					}
+
+					sendNotify("通知", msg)
+				}
+			case <-mTranslate.ClickedCh:
+				toggle(true)
+			case <-mQuit.ClickedCh:
+				systray.Quit()
+				return
+			}
+		}
+	}()
+}
+
+func setAutoStart() error {
+	if !isAutoStart {
+		return errors.New("未设置开机自启")
+	}
+
+	k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Run`, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return k.SetStringValue(registryKeyName, executable)
+}
+
+func checkWechatToken() string {
+CACHE:
+	token, ok := cache.Get(WechatToken)
+	if !ok {
+		token = textInput("token", zenity.Title("Wechat Token"))
+		if token != "" {
+			cache.Set(WechatToken, token)
+		}
+		goto CACHE
+	}
+
+	return token
+}
+
+func sendWechat(msg, token string) error {
+	var data = strings.NewReader(`{"title":"通知","content":"` + msg + `","date":null,"time":null,"type":null}`)
+	resp, err := http.Post(fmt.Sprintf("https://xizhi.qqoq.net/%s.send", token), "application/json;charset=UTF-8", data)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	bodyText, _ := io.ReadAll(resp.Body)
+	if code := gjson.GetBytes(bodyText, "code").Int(); code == 200 {
+		return nil
+	}
+
+	return errors.New(gjson.GetBytes(bodyText, "msg").String())
+}
+
+func translate(description string) (error, string) {
+	// t in milliseconds since epoch
+	t := time.Now().UnixMilli() // or: time.Now().UnixNano() / int64(time.Millisecond)
+
+	// compute MD5 of "<t>FOXIT_YEE_TRANSLATE"
+	raw := fmt.Sprintf("%dFOXIT_YEE_TRANSLATE", t)
+	sum := md5.Sum([]byte(raw))
+	sign := hex.EncodeToString(sum[:])
+
+	data := url.Values{
+		"plateform": {"web"},
+		"orginL":    {"auto"},
+		"targetL":   {"zh-CN"},
+		"text":      {description},
+		"timestamp": {strconv.FormatInt(t, 10)},
+		"sign":      {sign},
+		"userId":    {""},
+	}
+
+	var body []byte
+	err := retry.Do(
+		func() error {
+			re, err := http.NewRequest("POST", "https://fanyi.pdf365.cn/api/wordTranslateResult", strings.NewReader(data.Encode()))
+			if err != nil {
+				body = []byte(`{"code":500, "message": "` + err.Error() + `"}`)
+				return err
+			}
+
+			re.Header.Set("Origin", "https://fanyi.pdf365.cn")
+			re.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+			re.Header.Set("Referer", "https://fanyi.pdf365.cn")
+			re.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+			client := http.DefaultClient
+			response, err := client.Do(re)
+			if err != nil {
+				body = []byte(`{"code":500, "message": "` + err.Error() + `"}`)
+				return err
+			}
+
+			defer func() {
+				_ = response.Body.Close()
+			}()
+
+			body, err = io.ReadAll(response.Body)
+			return err
+		},
+		retry.Attempts(3),
+		retry.LastErrorOnly(true),
+	)
+
+	if err != nil || gjson.GetBytes(body, "result").String() == "" {
+		return err, ""
+	}
+
+	return nil, gjson.Get(string(body), "result").String()
+}
+
+func downloadImg(uri string) string {
+	msg := "下载成功！"
+	_, err := grab.Get(".", uri)
+	if err != nil {
+		msg = "下载失败：" + err.Error()
+	}
+
+	return msg
+}
+
+func textInput(text string, title zenity.Option) string {
+	val, err := zenity.Entry(text, title,
+		zenity.OKLabel("Ok"), zenity.CancelLabel("Cancel"),
+	)
+
+	if err == nil && val != "" {
+		return val
+	}
+
+	return ""
+}
+
+func captureRect() error {
+	bounds := screenshot.GetDisplayBounds(0)
+	img, err := screenshot.CaptureRect(bounds)
+	if err != nil {
+		return err
+	}
+
+	filename := strings.ReplaceAll(strings.ReplaceAll(time.RFC3339, "-", ""), ":", "") + ".png"
+	file, err := os.Create(filename)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	err = png.Encode(file, img)
+	return err
+}
+
+func sendNotify(title, message string) {
+	beeep.AppName = cfg.BeeepAppName
+	if err := beeep.Notify(title, message, ""); err != nil {
+		panic(err)
+	}
+}
