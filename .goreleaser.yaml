@@ -9,7 +9,7 @@ builds:
     goos:
       - windows
     ldflags:
-      - -s -w -H=windowsgui -X main.autoStartFlag=true
+      - -s -w -H=windowsgui -X main.autoStartFlag=true -X main.version={{.Version}}
 
 archives:
   - format: tar.gz

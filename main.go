@@ -77,7 +77,7 @@ func init() {
 
 	bodyBbyte, err := io.ReadAll(resp.Body)
 	tag := gjson.GetBytes(bodyBbyte, "release.tag").String()
-	if strings.Compare(strings.ReplaceAll(tag, "v", ""), version) != 0 {
+	if strings.Compare(tag, version) != 0 {
 		err = zenity.Info("当前版本为："+version+"\n最新版本为："+tag, zenity.Title("Tool 版本更新提醒"))
 		if err == nil {
 			_ = open.Run(githubUrl + "/releases")
