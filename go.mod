@@ -1,6 +1,6 @@
 module github.com/xiaoxuan6/tool
 
-go 1.25.0
+go 1.26.0
 
 replace golang.design/x/hotkey => ./hotkey
 
@@ -14,6 +14,7 @@ require (
 	github.com/getlantern/systray v1.2.2
 	github.com/kbinani/screenshot v0.0.0-20250624051815-089614a94018
 	github.com/ncruces/zenity v0.10.15
+	github.com/skratchdot/open-golang v0.0.0-20200116055534-eef842397966
 	github.com/tidwall/gjson v1.22.2
 	golang.design/x/hotkey v0.0.0-00010101000000-000000000000
 	golang.org/x/sys v0.47.0

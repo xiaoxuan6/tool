@@ -15,6 +15,7 @@ import (
 	"github.com/getlantern/systray/example/icon"
 	"github.com/kbinani/screenshot"
 	"github.com/ncruces/zenity"
+	"github.com/skratchdot/open-golang/open"
 	"github.com/tidwall/gjson"
 	"golang.design/x/hotkey"
 	"golang.org/x/sys/windows/registry"
@@ -32,9 +33,11 @@ import (
 var (
 	isAutoStart bool
 	WechatToken string
+	version     string
 
 	autoStartFlag   = "false"
 	registryKeyName = "ToolSystray"
+	githubUrl       = "https://github.com/xiaoxuan6/tool"
 
 	cfg Env
 
@@ -58,12 +61,35 @@ type Env struct {
 	WechatToken  string `default:"XZ8855618276a1eedca1e96c8566243646"`
 }
 
+func init() {
+	isAutoStart = autoStartFlag == "true"
+
+	if isAutoStart == false {
+		return
+	}
+
+	resp, err := http.Get("https://ungh.cc/repos/xiaoxuan6/tool/releases/latest")
+	if err != nil {
+		log.Println(err.Error())
+		return
+	}
+	defer resp.Body.Close()
+
+	bodyBbyte, err := io.ReadAll(resp.Body)
+	tag := gjson.GetBytes(bodyBbyte, "release.tag").String()
+	if strings.Compare(strings.ReplaceAll(tag, "v", ""), version) != 0 {
+		err = zenity.Info("当前版本为："+version+"\n最新版本为："+tag, zenity.Title("Tool 版本更新提醒"))
+		if err == nil {
+			_ = open.Run(githubUrl + "/releases")
+		}
+	}
+}
+
 func main() {
 	_ = defaults.Set(&cfg)
 
 	cache.Set(WechatToken, cfg.WechatToken)
 
-	isAutoStart = autoStartFlag == "true"
 	if err := setAutoStart(); err != nil {
 		log.Println(err.Error())
 	}
@@ -139,6 +165,8 @@ func onReady() {
 	mTranslate := mHotKey.AddSubMenuItemCheckbox("Ctrl+T 翻译剪切板内容", "Ctrl+T 翻译剪切板内容", true)
 
 	systray.AddSeparator()
+	mAbout := systray.AddMenuItem("关于 Tool", "关于 Tool")
+	systray.AddSeparator()
 	mQuit := systray.AddMenuItem("退出", "退出应用")
 
 	enabled := true
@@ -187,6 +215,8 @@ func onReady() {
 				}
 			case <-mTranslate.ClickedCh:
 				toggle(true)
+			case <-mAbout.ClickedCh:
+				_ = open.Run(githubUrl)
 			case <-mQuit.ClickedCh:
 				systray.Quit()
 				return
