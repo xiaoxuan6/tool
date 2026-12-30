@@ -68,7 +68,7 @@ func init() {
 		return
 	}
 
-	resp, err := http.Get("https://ungh.cc/repos/xiaoxuan6/tool/releases/latest")
+	resp, err := http.Get("https://ungh.cc/repos/xiaoxuan6/tool/releases")
 	if err != nil {
 		log.Println(err.Error())
 		return
@@ -76,7 +76,7 @@ func init() {
 	defer resp.Body.Close()
 
 	bodyBbyte, err := io.ReadAll(resp.Body)
-	tag := gjson.GetBytes(bodyBbyte, "release.tag").String()
+	tag := gjson.GetBytes(bodyBbyte, "releases.0.tag").String()
 	if strings.Compare(tag, version) != 0 {
 		err = zenity.Info("当前版本为："+version+"\n最新版本为："+tag, zenity.Title("Tool 版本更新提醒"))
 		if err == nil {
@@ -162,7 +162,8 @@ func onReady() {
 	mSendWechat := systray.AddMenuItem("发送通知", "发送通知")
 
 	mHotKey := systray.AddMenuItem("快捷键", "快捷键")
-	mTranslate := mHotKey.AddSubMenuItemCheckbox("Ctrl+T 翻译剪切板内容", "Ctrl+T 翻译剪切板内容", true)
+	mHotKey.AddSubMenuItem("Ctrl+T 翻译剪切板内容", "Ctrl+T 翻译剪切板内容")
+	mHotKeyEnable := mHotKey.AddSubMenuItemCheckbox("是否启用", "是否启用", true)
 
 	systray.AddSeparator()
 	mAbout := systray.AddMenuItem("关于 Tool", "关于 Tool")
@@ -173,11 +174,11 @@ func onReady() {
 	toggle := func(isShow bool) {
 		enabled = !enabled
 		if enabled {
-			mTranslate.Uncheck()
+			mHotKeyEnable.Uncheck()
 			unRegisterMultiHotkey()
 			sendNotify("快捷键", "已关闭！")
 		} else {
-			mTranslate.Check()
+			mHotKeyEnable.Check()
 			registerMultiHotkey()
 			if isShow {
 				sendNotify("快捷键", "已开启！")
@@ -213,7 +214,7 @@ func onReady() {
 
 					sendNotify("通知", msg)
 				}
-			case <-mTranslate.ClickedCh:
+			case <-mHotKeyEnable.ClickedCh:
 				toggle(true)
 			case <-mAbout.ClickedCh:
 				_ = open.Run(githubUrl)
