@@ -34,4 +34,4 @@ go.work.sum
 hotkey/vendor
 
 dist/
-.png
+*.png

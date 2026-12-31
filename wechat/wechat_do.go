@@ -56,7 +56,7 @@ func (t *TWechat) Do(req *http.Request, rw http.ResponseWriter) {
 			//if content = msg.Content; content == "" {
 			//	content = "文本消息"
 			//}
-			content = "文本消息"
+			content = "test"
 		}
 
 		text := message.NewText(content)

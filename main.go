@@ -19,6 +19,7 @@ import (
 	"github.com/ncruces/zenity"
 	"github.com/skratchdot/open-golang/open"
 	"github.com/tidwall/gjson"
+	cacher2 "github.com/xiaoxuan6/tool/cacher"
 	screenshot2 "github.com/xiaoxuan6/tool/screenshot"
 	"github.com/xiaoxuan6/tool/wechat"
 	"golang.design/x/hotkey"
@@ -35,7 +36,6 @@ import (
 
 var (
 	isAutoStart bool
-	WechatToken string
 	version     string
 
 	cfg     Env
@@ -62,7 +62,7 @@ type hotkeyListener struct {
 
 type Env struct {
 	BeeepAppName string `default:"tool 工具"`
-	WechatToken  string `default:"XZ8855618276a1eedca1e96c8566243646"`
+	XiZhiToken   string `default:"XZ8855618276a1eedca1e96c8566243646"`
 }
 
 func init() {
@@ -96,12 +96,29 @@ func main() {
 	_ = env.Parse(&wEnv)
 	_ = defaults.Set(&cfg)
 
-	tWechat = wechat.NewTWechat(&wEnv)
-	cache.Set(WechatToken, cfg.WechatToken)
+	cache.Set(cacher2.XiZhiToken, cfg.XiZhiToken)
 
-	go startServer()
 	if err := setAutoStart(); err != nil {
 		log.Println(err.Error())
+	}
+
+	if wEnv.WechatAppID == "" && wEnv.WechatAppSecret == "" && wEnv.WechatToken == "" {
+		WechatAppID := cacheGet(cacher2.WechatAppID)
+		WechatAppSecret := cacheGet(cacher2.WechatAppSecret)
+		WechatToken := cacheGet(cacher2.WechatToken)
+		if WechatAppID != "" && WechatAppSecret != "" && WechatToken != "" {
+			wEnv.WechatAppID = WechatAppID
+			wEnv.WechatAppSecret = WechatAppSecret
+			wEnv.WechatToken = WechatToken
+
+			tWechat = wechat.NewTWechat(&wEnv)
+			go startServer()
+		} else {
+			log.Println("wechat env variable not configuration！")
+		}
+	} else {
+		tWechat = wechat.NewTWechat(&wEnv)
+		go startServer()
 	}
 
 	systray.Run(onReady, func() {
@@ -133,8 +150,6 @@ func startServer() {
 	if err := http.ListenAndServe(":18291", r); err != nil {
 		log.Fatalf("程序启动失败：%s", err.Error())
 	}
-
-	log.Println("程序启动就绪……")
 }
 
 func registerMultiHotkey() {
@@ -282,16 +297,25 @@ func setAutoStart() error {
 
 func checkWechatToken() string {
 CACHE:
-	token, ok := cache.Get(WechatToken)
+	token, ok := cache.Get(cacher2.XiZhiToken)
 	if !ok {
 		token = textInput("token", zenity.Title("Wechat Token"))
 		if token != "" {
-			cache.Set(WechatToken, token)
+			cache.Set(cacher2.XiZhiToken, token)
 		}
 		goto CACHE
 	}
 
 	return token
+}
+
+func cacheGet(key string) string {
+	val, ok := cache.Get(key)
+	if !ok {
+		return ""
+	}
+
+	return val
 }
 
 func sendWechat(msg, token string) error {
