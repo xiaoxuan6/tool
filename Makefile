@@ -7,5 +7,9 @@ build:
 	go build -ldflags="-s -w -H=windowsgui -X main.autoStartFlag=true -X main.version=$(VERSION)" -o tool.exe
 
 build-dev:
-	rm -rf dist/
+	@rm -rf dist/
 	goreleaser release --snapshot
+
+rsrc:
+	@# rsrc 用来把 .ico 图标和 Windows manifest 嵌入 Go 程序。它会生成 .syso 文件，之后 go build 会自动链接它。
+	rsrc -ico iconwin.ico

@@ -7,19 +7,22 @@ import (
 	"fmt"
 	"github.com/AnimeKaizoku/cacher"
 	"github.com/avast/retry-go"
+	"github.com/caarlos0/env/v11"
 	"github.com/cavaliergopher/grab/v3"
 	"github.com/creasty/defaults"
 	"github.com/d-tsuji/clipboard"
 	"github.com/gen2brain/beeep"
 	"github.com/getlantern/systray"
 	"github.com/getlantern/systray/example/icon"
-	"github.com/kbinani/screenshot"
+	"github.com/gorilla/mux"
+	"github.com/joho/godotenv"
 	"github.com/ncruces/zenity"
 	"github.com/skratchdot/open-golang/open"
 	"github.com/tidwall/gjson"
+	screenshot2 "github.com/xiaoxuan6/tool/screenshot"
+	"github.com/xiaoxuan6/tool/wechat"
 	"golang.design/x/hotkey"
 	"golang.org/x/sys/windows/registry"
-	"image/png"
 	"io"
 	"log"
 	"net/http"
@@ -35,11 +38,12 @@ var (
 	WechatToken string
 	version     string
 
+	cfg     Env
+	tWechat *wechat.TWechat
+
 	autoStartFlag   = "false"
 	registryKeyName = "ToolSystray"
 	githubUrl       = "https://github.com/xiaoxuan6/tool"
-
-	cfg Env
 
 	translateK = hotkey.KeyT
 
@@ -86,10 +90,16 @@ func init() {
 }
 
 func main() {
+	_ = godotenv.Load()
+
+	var wEnv wechat.Env
+	_ = env.Parse(&wEnv)
 	_ = defaults.Set(&cfg)
 
+	tWechat = wechat.NewTWechat(&wEnv)
 	cache.Set(WechatToken, cfg.WechatToken)
 
+	go startServer()
 	if err := setAutoStart(); err != nil {
 		log.Println(err.Error())
 	}
@@ -99,6 +109,32 @@ func main() {
 		systray.Quit()
 		os.Exit(0)
 	})
+}
+
+func startServer() {
+	r := mux.NewRouter()
+	r.NotFoundHandler = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-type", "application/json")
+		_, _ = writer.Write([]byte("Not found!"))
+	})
+	r.HandleFunc("/", func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-type", "application/json")
+
+		if echostr := request.URL.Query().Get("echostr"); echostr != "" {
+			_, _ = writer.Write([]byte(echostr))
+		} else {
+			_, _ = writer.Write([]byte("Welcome to tool！"))
+		}
+	}).Methods("GET")
+	r.HandleFunc("/", func(writer http.ResponseWriter, request *http.Request) {
+		tWechat.Do(request, writer)
+	}).Methods("POST")
+
+	if err := http.ListenAndServe(":18291", r); err != nil {
+		log.Fatalf("程序启动失败：%s", err.Error())
+	}
+
+	log.Println("程序启动就绪……")
 }
 
 func registerMultiHotkey() {
@@ -193,7 +229,7 @@ func onReady() {
 			select {
 			case <-mScreenShot.ClickedCh:
 				msg := "保存成功！"
-				if err := captureRect(); err != nil {
+				if err := screenshot2.SaveToImage(); err != nil {
 					msg = "保存失败！"
 				}
 
@@ -352,24 +388,6 @@ func textInput(text string, title zenity.Option) string {
 	}
 
 	return ""
-}
-
-func captureRect() error {
-	bounds := screenshot.GetDisplayBounds(0)
-	img, err := screenshot.CaptureRect(bounds)
-	if err != nil {
-		return err
-	}
-
-	filename := strings.ReplaceAll(strings.ReplaceAll(time.RFC3339, "-", ""), ":", "") + ".png"
-	file, err := os.Create(filename)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	err = png.Encode(file, img)
-	return err
 }
 
 func sendNotify(title, message string) {

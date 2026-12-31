@@ -24,7 +24,7 @@ archives:
       - goos: windows
         format: binary
     files:
-      - none*
+      - .env.example
 
 release:
   footer: |
