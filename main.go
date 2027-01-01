@@ -39,6 +39,7 @@ var (
 	version     string
 
 	cfg     Env
+	wEnv    wechat.Env
 	tWechat *wechat.TWechat
 
 	autoStartFlag   = "false"
@@ -92,7 +93,6 @@ func init() {
 func main() {
 	_ = godotenv.Load()
 
-	var wEnv wechat.Env
 	_ = env.Parse(&wEnv)
 	_ = defaults.Set(&cfg)
 
@@ -102,21 +102,7 @@ func main() {
 		log.Println(err.Error())
 	}
 
-	if wEnv.WechatAppID == "" && wEnv.WechatAppSecret == "" && wEnv.WechatToken == "" {
-		WechatAppID := cacheGet(cacher2.WechatAppID)
-		WechatAppSecret := cacheGet(cacher2.WechatAppSecret)
-		WechatToken := cacheGet(cacher2.WechatToken)
-		if WechatAppID != "" && WechatAppSecret != "" && WechatToken != "" {
-			wEnv.WechatAppID = WechatAppID
-			wEnv.WechatAppSecret = WechatAppSecret
-			wEnv.WechatToken = WechatToken
-
-			tWechat = wechat.NewTWechat(&wEnv)
-			go startServer()
-		} else {
-			log.Println("wechat env variable not configuration！")
-		}
-	} else {
+	if wEnv.WechatAppID != "" && wEnv.WechatAppSecret != "" && wEnv.WechatToken != "" {
 		tWechat = wechat.NewTWechat(&wEnv)
 		go startServer()
 	}
@@ -307,15 +293,6 @@ CACHE:
 	}
 
 	return token
-}
-
-func cacheGet(key string) string {
-	val, ok := cache.Get(key)
-	if !ok {
-		return ""
-	}
-
-	return val
 }
 
 func sendWechat(msg, token string) error {
